@@ -1,0 +1,5 @@
+# Use Unix line endings everywhere, including on Windows checkouts.
+# The Makefile needs them, and they keep the dashboard build identical on every OS.
+* text=auto eol=lf
+*.png binary
+*.ico binary

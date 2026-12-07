@@ -1,0 +1,69 @@
+# Runs on every push and pull request.
+#
+# 1. Builds the same container GitHub Codespaces uses (.devcontainer/) and runs
+#    the graded targets in it: make setup, make pipeline, make test, then starts
+#    make dashboard and checks that the page and the live API respond.
+# 2. Rebuilds the React frontend and fails if the committed dashboard/dist is out of date.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  make-targets:
+    name: Graded make targets (Codespaces container)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: setup, pipeline, test and dashboard inside the devcontainer
+        uses: devcontainers/ci@v0.3
+        with:
+          push: never
+          runCmd: |
+            set -e
+            make setup
+            make pipeline
+            make test
+
+            # Start the dashboard server in the background and wait for it.
+            make dashboard > dashboard.log 2>&1 &
+            for i in $(seq 1 30); do
+              curl -sf http://localhost:8000/api/summary > /dev/null && break
+              sleep 1
+            done
+            cat dashboard.log
+
+            # The page, the live API, and a filtered query all respond correctly.
+            curl -sf http://localhost:8000/ | grep -q 'id="root"'
+            curl -sf http://localhost:8000/api/summary
+            curl -sf "http://localhost:8000/api/subsets?condition=melanoma&treatment=miraclib&sample_type=PBMC&time=0" \
+              | grep -q '"n_samples":656'
+            echo "make dashboard serves the dashboard and the live API."
+
+  dashboard-build:
+    name: Committed dashboard build is up to date
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Compare with the committed dashboard/dist
+        run: |
+          if [ -n "$(git status --porcelain dist)" ]; then
+            git status --porcelain dist
+            echo "dashboard/dist is out of date. Run 'make build-dashboard' and commit dashboard/dist."
+            exit 1
+          fi
