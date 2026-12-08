@@ -27,10 +27,10 @@ CREATE TABLE subjects (
     subject_id  TEXT PRIMARY KEY,
     project_id  TEXT NOT NULL REFERENCES projects (project_id),
     condition   TEXT NOT NULL,
-    age         INTEGER,
-    sex         TEXT CHECK (sex IN ('M', 'F')),
+    age         INTEGER NOT NULL CHECK (age >= 0),
+    sex         TEXT NOT NULL CHECK (sex IN ('M', 'F')),
     treatment   TEXT NOT NULL,
-    response    TEXT CHECK (response IN ('yes', 'no'))  -- NULL for untreated subjects
+    response    TEXT CHECK (response IN ('yes', 'no'))  -- the only optional column: NULL for untreated subjects
 );
 
 -- One row per biological sample taken from a subject.
@@ -38,7 +38,7 @@ CREATE TABLE samples (
     sample_id                  TEXT PRIMARY KEY,
     subject_id                 TEXT NOT NULL REFERENCES subjects (subject_id),
     sample_type                TEXT NOT NULL,
-    time_from_treatment_start  INTEGER
+    time_from_treatment_start  INTEGER NOT NULL CHECK (time_from_treatment_start >= 0)
 );
 
 -- The immune cell populations that are measured. Adding a new population
@@ -107,11 +107,19 @@ def build_tables(raw: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 
 def load_database(csv_path: Path = CSV_PATH, db_path: Path = DB_PATH) -> dict[str, int]:
-    """Build the database at db_path from csv_path. Returns the row count of each table."""
+    """Build the database at db_path from csv_path. Returns the row count of each table.
+
+    The new database is built in a temporary file first and only replaces the
+    existing one once it has loaded completely. If anything fails, the existing
+    database is left untouched.
+    """
     tables = build_tables(pd.read_csv(csv_path))
 
-    Path(db_path).unlink(missing_ok=True)  # start from a clean database every run
-    conn = sqlite3.connect(db_path)
+    db_path = Path(db_path)
+    temp_path = db_path.with_name(db_path.name + ".tmp")
+    temp_path.unlink(missing_ok=True)  # leftover from an earlier failed run
+
+    conn = sqlite3.connect(temp_path)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(SCHEMA)
@@ -120,9 +128,15 @@ def load_database(csv_path: Path = CSV_PATH, db_path: Path = DB_PATH) -> dict[st
                 rows = to_rows(tables[name])
                 placeholders = ", ".join("?" * len(tables[name].columns))
                 conn.executemany(f"INSERT INTO {name} VALUES ({placeholders})", rows)
-        return {name: conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0] for name in TABLES}
-    finally:
+        counts = {name: conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0] for name in TABLES}
         conn.close()
+    except Exception:
+        conn.close()
+        temp_path.unlink(missing_ok=True)
+        raise
+
+    temp_path.replace(db_path)  # swap the finished database into place in one step
+    return counts
 
 
 def main() -> None:

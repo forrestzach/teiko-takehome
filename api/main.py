@@ -124,6 +124,7 @@ def response_comparison(
     result = statistics.run_response_analysis(conn, filters)
     result["sample_level"] = records(result["sample_level"])
     result["subject_level"] = records(result["subject_level"])
+    result["by_time"] = records(result["by_time"])
     return result
 
 

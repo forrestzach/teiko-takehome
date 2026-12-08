@@ -35,6 +35,7 @@ def main() -> None:
         part3 = statistics.run_response_analysis(conn, statistics.DEFAULT_FILTERS)
         part3["sample_level"].to_csv(OUTPUT_DIR / "response_stats_samples.csv", index=False)
         part3["subject_level"].to_csv(OUTPUT_DIR / "response_stats_subjects.csv", index=False)
+        part3["by_time"].to_csv(OUTPUT_DIR / "response_stats_by_time.csv", index=False)
 
         cols = ["population", "median_responders", "median_non_responders",
                 "effect_size", "p_value", "p_adjusted", "significant"]
@@ -43,6 +44,13 @@ def main() -> None:
         print(part3["sample_level"][cols].to_string(index=False))
         print("\nOne value per subject (mean of their samples):")
         print(part3["subject_level"][cols].to_string(index=False))
+        print("\nBy time point (adjusted within each time point; day 0 = before treatment):")
+        by_time = (
+            part3["by_time"]
+            .pivot(index="population", columns="time", values=["p_value", "p_adjusted"])
+            .reindex(part3["sample_level"]["population"])  # usual population order
+        )
+        print(by_time.round(3).to_string())
         significant = part3["sample_level"].query("significant")["population"].tolist()
         print(f"\nSignificant at adjusted p < {statistics.ALPHA}: {', '.join(significant) or 'none'}")
         model = part3["model"]

@@ -51,6 +51,25 @@ def test_subject_level_counts_each_patient_once(conn, expected_cohort):
     assert (stats["n_non_responders"] == expected["no"]).all()
 
 
+def test_by_time_covers_each_time_point(conn, expected_cohort):
+    by_time = statistics.run_response_analysis(conn, statistics.DEFAULT_FILTERS)["by_time"]
+    assert sorted(by_time["time"].unique()) == sorted(expected_cohort["time_from_treatment_start"].unique())
+    assert (by_time.groupby("time").size() == len(POPULATIONS)).all()
+
+
+def test_baseline_p_values_match_scipy_on_csv_data(conn, expected_cohort):
+    """Day 0 (before treatment) results, checked independently against the CSV."""
+    by_time = statistics.run_response_analysis(conn, statistics.DEFAULT_FILTERS)["by_time"]
+    baseline = by_time[by_time["time"] == 0].set_index("population")
+    day0 = expected_cohort[expected_cohort["time_from_treatment_start"] == 0]
+    for population in POPULATIONS:
+        yes = day0.loc[day0["response"] == "yes", population]
+        no = day0.loc[day0["response"] == "no", population]
+        expected_p = mannwhitneyu(yes, no, alternative="two-sided").pvalue
+        assert baseline.loc[population, "p_value"] == pytest.approx(expected_p, rel=1e-9)
+        assert baseline.loc[population, "n_responders"] == len(yes)
+
+
 def test_model_is_scored_with_cross_validation(conn):
     model = statistics.run_response_analysis(conn, statistics.DEFAULT_FILTERS)["model"]
     assert model["cv_folds"] == len(model["auc_scores"]) == 5

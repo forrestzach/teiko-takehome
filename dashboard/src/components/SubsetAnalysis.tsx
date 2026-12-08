@@ -4,19 +4,34 @@ import { formatNumber, optionLabel } from "../format";
 import type { Filters, Options, SubsetSummary } from "../types";
 import BarChart from "./BarChart";
 import FilterBar from "./FilterBar";
+import Pager from "./Pager";
 
 // The assignment's Part 4 subset: melanoma PBMC samples at baseline (day 0) from miraclib patients.
 const ASSIGNMENT_FILTERS: Filters = {
   condition: "melanoma", treatment: "miraclib", sample_type: "PBMC", time: "0",
 };
 
-// Listing thousands of rows slows the page down, so the sample list stops here.
-const MAX_LISTED = 500;
+// The sample list is shown this many rows at a time.
+const PAGE_SIZE = 200;
 
 // Part 4: explore a subset of samples. Every filter change re-runs the queries on the server.
 export default function SubsetAnalysis({ options }: { options: Options }) {
   const [filters, setFilters] = useState<Filters>(ASSIGNMENT_FILTERS);
+  const [page, setPage] = useState(1);
   const { data, error, loading } = useApi<SubsetSummary>("/api/subsets", filters);
+
+  // New filters start the sample list back on page 1.
+  function changeFilters(newFilters: Filters) {
+    setFilters(newFilters);
+    setPage(1);
+  }
+
+  // The server sends every matching sample (the counts need them all);
+  // the table shows one page of them at a time.
+  const sampleCount = data ? data.samples.length : 0;
+  const pageCount = Math.max(1, Math.ceil(sampleCount / PAGE_SIZE));
+  const firstRow = (page - 1) * PAGE_SIZE;
+  const pageRows = data ? data.samples.slice(firstRow, firstRow + PAGE_SIZE) : [];
 
   return (
     <section className="panel">
@@ -33,8 +48,8 @@ export default function SubsetAnalysis({ options }: { options: Options }) {
         fields={["condition", "treatment", "sample_type", "time"]}
         options={options}
         values={filters}
-        onChange={setFilters}
-        onReset={() => setFilters(ASSIGNMENT_FILTERS)}
+        onChange={changeFilters}
+        onReset={() => changeFilters(ASSIGNMENT_FILTERS)}
       />
 
       {error && <p className="error">{error}</p>}
@@ -80,11 +95,10 @@ export default function SubsetAnalysis({ options }: { options: Options }) {
               </div>
 
               <h3>Matching samples</h3>
-              {data.samples.length > MAX_LISTED && (
-                <p className="note">
-                  Showing the first {formatNumber(MAX_LISTED)} of {formatNumber(data.samples.length)}.
-                </p>
-              )}
+              <p className="note">
+                Showing {formatNumber(firstRow + 1)}–{formatNumber(firstRow + pageRows.length)} of{" "}
+                {formatNumber(sampleCount)}.
+              </p>
               <div className="table-wrap scroll">
                 <table>
                   <thead>
@@ -99,7 +113,7 @@ export default function SubsetAnalysis({ options }: { options: Options }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {data.samples.slice(0, MAX_LISTED).map((s) => (
+                    {pageRows.map((s) => (
                       <tr key={s.sample}>
                         <td className="mono">{s.sample}</td>
                         <td className="mono">{s.subject}</td>
@@ -113,6 +127,7 @@ export default function SubsetAnalysis({ options }: { options: Options }) {
                   </tbody>
                 </table>
               </div>
+              <Pager page={page} pageCount={pageCount} onPageChange={setPage} />
             </>
           )}
         </div>

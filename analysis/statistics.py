@@ -19,7 +19,8 @@ DEFAULT_FILTERS = {"condition": "melanoma", "treatment": "miraclib", "sample_typ
 
 # Relative frequencies (Part 2) joined to sample and subject details.
 COHORT_SQL = """
-SELECT f.sample, s.subject_id AS subject, sub.response, f.population, f.percentage
+SELECT f.sample, s.subject_id AS subject, sub.response,
+       s.time_from_treatment_start AS time, f.population, f.percentage
 FROM cell_frequencies AS f
 JOIN samples     AS s   ON s.sample_id    = f.sample
 JOIN subjects    AS sub ON sub.subject_id = s.subject_id
@@ -65,6 +66,24 @@ def compare_responders(cohort: pd.DataFrame, populations: list[str]) -> pd.DataF
     results["p_adjusted"] = false_discovery_control(results["p_value"], method="bh")
     results["significant"] = results["p_adjusted"] < ALPHA
     return results
+
+
+def compare_by_time(cohort: pd.DataFrame, populations: list[str]) -> pd.DataFrame:
+    """The same comparison run separately at each time point (day 0, 7, 14...).
+
+    A marker that could pick patients before treatment has to differ at day 0,
+    before the drug is given. Later time points show whether differences only
+    appear once treatment has started. P-values are adjusted within each time point.
+    """
+    results = []
+    for time in sorted(cohort["time"].unique()):
+        at_time = cohort[cohort["time"] == time]
+        if at_time["response"].nunique() < 2:
+            continue  # need both responders and non-responders at this time point
+        stats = compare_responders(at_time, populations)
+        stats.insert(0, "time", int(time))
+        results.append(stats)
+    return pd.concat(results, ignore_index=True) if results else pd.DataFrame()
 
 
 def subject_level(cohort: pd.DataFrame) -> pd.DataFrame:
@@ -127,6 +146,7 @@ def run_response_analysis(conn: sqlite3.Connection, filters: dict) -> dict:
         "boxplot": [],
         "sample_level": pd.DataFrame(),
         "subject_level": pd.DataFrame(),
+        "by_time": pd.DataFrame(),
         "model": None,
     }
     if result["n_responder_samples"] == 0 or result["n_non_responder_samples"] == 0:
@@ -145,5 +165,6 @@ def run_response_analysis(conn: sqlite3.Connection, filters: dict) -> dict:
         })
     result["sample_level"] = compare_responders(cohort, populations)
     result["subject_level"] = compare_responders(subject_level(cohort), populations)
+    result["by_time"] = compare_by_time(cohort, populations)
     result["model"] = train_response_model(cohort, populations)
     return result

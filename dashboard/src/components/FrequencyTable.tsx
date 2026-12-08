@@ -3,6 +3,7 @@ import { useApi } from "../api";
 import { formatNumber, formatPercent, populationLabel } from "../format";
 import type { Filters, FrequencyPage, Options } from "../types";
 import FilterBar from "./FilterBar";
+import Pager from "./Pager";
 
 const PAGE_SIZE = 25;
 const NO_FILTERS: Filters = {
@@ -95,21 +96,7 @@ export default function FrequencyTable({ options }: { options: Options }) {
             {data.rows.length === 0 && <p className="empty">No rows match these filters.</p>}
           </div>
 
-          <div className="pager">
-            <button className="button-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-              ← Previous
-            </button>
-            <span>
-              Page {formatNumber(page)} of {formatNumber(pageCount)}
-            </span>
-            <button
-              className="button-secondary"
-              disabled={page >= pageCount}
-              onClick={() => setPage(page + 1)}
-            >
-              Next →
-            </button>
-          </div>
+          <Pager page={page} pageCount={pageCount} onPageChange={setPage} />
         </>
       )}
     </section>

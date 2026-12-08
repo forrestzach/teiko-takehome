@@ -65,11 +65,26 @@ def test_foreign_keys_are_switched_on(conn):
         ("INSERT INTO subjects VALUES ('sbj_new', 'prj1', 'melanoma', 50, 'X', 'miraclib', 'yes')", "CHECK"),
         # invalid response
         ("INSERT INTO subjects VALUES ('sbj_new', 'prj1', 'melanoma', 50, 'M', 'miraclib', 'maybe')", "CHECK"),
+        # missing sex
+        ("INSERT INTO subjects VALUES ('sbj_new', 'prj1', 'melanoma', 50, NULL, 'miraclib', 'yes')", "NOT NULL"),
+        # missing age
+        ("INSERT INTO subjects VALUES ('sbj_new', 'prj1', 'melanoma', NULL, 'M', 'miraclib', 'yes')", "NOT NULL"),
+        # negative age
+        ("INSERT INTO subjects VALUES ('sbj_new', 'prj1', 'melanoma', -1, 'M', 'miraclib', 'yes')", "CHECK"),
+        # missing time point
+        ("INSERT INTO samples VALUES ('sample_new', 'sbj000', 'PBMC', NULL)", "NOT NULL"),
+        # negative time point
+        ("INSERT INTO samples VALUES ('sample_new', 'sbj000', 'PBMC', -7)", "CHECK"),
     ],
 )
 def test_schema_rejects_bad_data(conn, bad_insert, rule):
     with pytest.raises(sqlite3.IntegrityError, match=rule):
         conn.execute(bad_insert)
+
+
+def test_untreated_subjects_may_have_no_response(conn):
+    # response is the one optional column, on purpose.
+    conn.execute("INSERT INTO subjects VALUES ('sbj_new', 'prj1', 'healthy', 50, 'F', 'none', NULL)")
 
 
 def test_schema_rejects_negative_counts(conn):
@@ -84,6 +99,33 @@ def test_loading_twice_gives_the_same_database(tmp_path):
     first = load_database(CSV_PATH, path)
     second = load_database(CSV_PATH, path)
     assert first == second
+
+
+@pytest.mark.parametrize(
+    "column, bad_value, error",
+    [
+        ("b_cell", -5, "CHECK"),  # breaks a rule while rows are being inserted
+        ("sex", None, "NOT NULL"),  # a blank cell in the CSV
+    ],
+)
+def test_failed_reload_keeps_the_existing_database(tmp_path, raw, column, bad_value, error):
+    db = tmp_path / "keep.db"
+    good_counts = load_database(CSV_PATH, db)
+
+    broken = raw.copy()
+    broken[column] = broken[column].astype(object)
+    broken.loc[broken["subject"] == "sbj000", column] = bad_value  # every row of one subject
+    csv = tmp_path / "broken.csv"
+    broken.to_csv(csv, index=False)
+
+    with pytest.raises(sqlite3.IntegrityError, match=error):
+        load_database(csv, db)
+
+    # The old database is still there and complete, and no temporary file is left behind.
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT COUNT(*) FROM cell_counts").fetchone()[0] == good_counts["cell_counts"]
+    conn.close()
+    assert not (tmp_path / "keep.db.tmp").exists()
 
 
 def test_loader_refuses_conflicting_subject_metadata(tmp_path, raw):

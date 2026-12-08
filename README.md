@@ -30,7 +30,7 @@ and the dashboard opens in a new browser tab. If it doesn't, open it from the **
 | `make setup` | `pip install -r requirements.txt`. Python only: the dashboard frontend is committed already built (`dashboard/dist/`), so Node isn't needed to run anything. |
 | `make pipeline` | `python load_data.py` (Part 1: builds `cell_counts.db`), then `python run_pipeline.py` (Parts 2–4: prints results and saves CSVs to `outputs/`). |
 | `make dashboard` | Starts the FastAPI server, which queries `cell_counts.db` live and serves the dashboard. It refuses to start if the pipeline hasn't been run. |
-| `make test` | Runs the test suite (43 tests, a few seconds). |
+| `make test` | Runs the test suite (53 tests, a few seconds). |
 
 **Running locally** needs Python 3.11+ and `make`. Without `make`, run the commands in the table
 above directly. The API also documents itself at http://localhost:8000/docs.
@@ -61,9 +61,17 @@ populations (population PK, display_order)
 - **Frequencies are defined once.** The `cell_frequencies` view computes each sample's total and
   each population's percentage with SQL window functions. Every part of the analysis, and the
   dashboard, reads from this view, so the calculation can't drift between them.
-- **Constraints protect the data.** The schema enforces primary and foreign keys, sex limited to
-  `M`/`F`, response limited to `yes`/`no` (NULL for untreated subjects), and non-negative counts.
+- **Constraints protect the data.** The schema enforces:
+  - primary and foreign keys
+  - no missing values, except `response`, which is NULL by design for untreated subjects
+  - sex limited to `M`/`F` and response to `yes`/`no`
+  - non-negative counts, ages and time points
+
   The tests confirm each rule actually rejects bad data.
+- **A failed load never destroys the existing database.** `load_data.py` builds the new database
+  in a temporary file and only swaps it into place once everything has loaded. If the CSV
+  contains bad data, the load fails with a clear error and the previous `cell_counts.db` is left
+  as it was.
 
 **How it scales.** With hundreds of projects and thousands of samples, the normalized design
 keeps the database small and consistent. Indexes on the filter columns keep cohort queries fast:
@@ -98,6 +106,10 @@ its filters can switch to any condition, treatment, sample type, time point or s
 - **Independence check.** Patients give up to three samples (days 0, 7 and 14), so the samples
   are not fully independent. The tests are repeated after averaging each patient's samples, so
   every patient counts once.
+- **By time point.** To *predict* response, a difference must be present at day 0, before
+  treatment. The same tests are therefore repeated separately for days 0, 7 and 14, with p-values
+  adjusted within each day. These results are saved to `outputs/response_stats_by_time.csv` and
+  shown in the dashboard.
 - **Prediction model.** A scikit-learn logistic regression predicts response from the five
   frequencies. It is scored by 5-fold cross-validated ROC AUC (0.5 = chance, 1.0 = perfect). All
   of a patient's samples are kept in the same fold, so the model is always tested on patients it
@@ -121,11 +133,24 @@ its filters can switch to any condition, treatment, sample type, time point or s
 - The effect is small: a rank-biserial correlation of 0.06, and a median difference of about half
   a percentage point.
 - The logistic regression scores an AUC of **0.52 ± 0.02**, close to chance.
+- **The CD4 difference is not present before treatment.** At day 0, CD4 T cells are essentially
+  identical in the two groups (p = 0.80). The difference appears only in samples taken after
+  treatment began (day 7: p = 0.03, adjusted 0.15). No population differs at baseline (every
+  day-0 adjusted p = 0.89).
+
+| Population | Day 0 p (adj.) | Day 7 p (adj.) | Day 14 p (adj.) |
+|---|---|---|---|
+| B cell | 0.549 (0.885) | 0.144 (0.240) | 0.014 (0.072) |
+| CD8 T cell | 0.514 (0.885) | 0.638 (0.638) | 0.741 (0.741) |
+| CD4 T cell | 0.796 (0.885) | 0.030 (0.149) | 0.075 (0.189) |
+| NK cell | 0.885 (0.885) | 0.138 (0.240) | 0.315 (0.525) |
+| Monocyte | 0.211 (0.885) | 0.484 (0.605) | 0.647 (0.741) |
 
 The boxplots overlap almost completely because variation between patients is much larger than
-the difference between the groups. CD4 T cells are the most promising candidate marker, but this
-data does not support a statistically significant difference after correction, and these
-frequencies alone do not predict response to miraclib.
+the difference between the groups. None of these cell frequencies predicts response to miraclib
+before treatment. CD4 T cells are better seen as a possible **early on-treatment marker**: a
+signal that appears after dosing begins, worth testing in a larger or independent cohort. That
+interpretation is still tentative, since no single time point is significant after correction.
 
 ## Part 4: Baseline subset
 
@@ -162,14 +187,14 @@ database read-only.
 
 ## Tests
 
-`make test` runs 43 tests. Each one builds its own temporary database from `cell-count.csv`, and
+`make test` runs 53 tests. Each one builds its own temporary database from `cell-count.csv`, and
 the expected answers are calculated independently from the CSV with pandas.
 
 | File | What it checks |
 |---|---|
-| `test_schema.py` | **Round-trip:** rebuilding the CSV from the database reproduces it exactly. Also checks row counts, that no records link to missing parents, that each constraint rejects bad data, that reloading gives the same database, and that conflicting subject data is refused. |
+| `test_schema.py` | **Round-trip:** rebuilding the CSV from the database reproduces it exactly. Also checks row counts, that no records link to missing parents, that each constraint (including missing values) rejects bad data, that reloading gives the same database, that a failed reload keeps the existing database, and that conflicting subject data is refused. |
 | `test_frequencies.py` | Exact column names; 52,500 rows; percentages sum to 100; totals and every percentage match pandas; filtering doesn't change the percentages. |
-| `test_statistics.py` | The right cohort; p-values match scipy on CSV-derived data; adjusted p-values are never smaller than raw ones; the per-patient check counts each patient once; the "no responders" case is handled. |
+| `test_statistics.py` | The right cohort; p-values (pooled and day 0) match scipy on CSV-derived data; every time point is covered; adjusted p-values are never smaller than raw ones; the per-patient check counts each patient once; the "no responders" case is handled. |
 | `test_subsets.py` | Part 4 counts match pandas, for the assignment's subset and another one. |
 | `test_api.py` | Every endpoint works; changing a filter changes the result, and the new result matches pandas; "All" means no filter; bad values and empty results are handled. |
 

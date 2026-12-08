@@ -55,6 +55,9 @@ export type StatsRow = {
   significant: boolean;
 };
 
+// The same statistics for a single time point (e.g. time 0 = before treatment).
+export type TimeStatsRow = StatsRow & { time: number };
+
 export type BoxplotData = {
   population: string;
   responders: number[];
@@ -81,6 +84,7 @@ export type ResponseComparison = {
   boxplot: BoxplotData[];
   sample_level: StatsRow[];
   subject_level: StatsRow[];
+  by_time: TimeStatsRow[]; // one row per (time point, population)
   model: ModelResult | null; // null when there are too few patients to cross-validate
 };
 

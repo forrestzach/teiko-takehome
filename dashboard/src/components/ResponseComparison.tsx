@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useApi } from "../api";
 import { formatNumber, formatP, formatPercent, populationLabel } from "../format";
-import type { Filters, Options, ResponseComparison as ResponseData, StatsRow } from "../types";
+import type { Filters, Options, ResponseComparison as ResponseData, StatsRow, TimeStatsRow } from "../types";
 import BoxPlot from "./BoxPlot";
 import FilterBar from "./FilterBar";
 
@@ -55,6 +55,68 @@ function StatsTable({ rows, alpha }: { rows: StatsRow[]; alpha: number }) {
       </table>
     </div>
   );
+}
+
+// One cell of the time point table: p-value, adjusted p-value, and a label if it's below alpha.
+function TimeCell({ row, alpha }: { row: StatsRow; alpha: number }) {
+  return (
+    <td className="num">
+      p = {formatP(row.p_value)}
+      <div className="cell-detail">adj. {formatP(row.p_adjusted)}</div>
+      {row.p_value < alpha && <Verdict row={row} alpha={alpha} />}
+    </td>
+  );
+}
+
+// Rows = populations; columns = all time points pooled, then each time point on its own.
+function ByTimeTable({ pooled, byTime, alpha }: { pooled: StatsRow[]; byTime: TimeStatsRow[]; alpha: number }) {
+  const times = [...new Set(byTime.map((row) => row.time))].sort((a, b) => a - b);
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Population</th>
+            <th className="num">All time points</th>
+            {times.map((time) => (
+              <th key={time} className="num">
+                Day {time}
+                {time === 0 && " (before treatment)"}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {pooled.map((pooledRow) => (
+            <tr key={pooledRow.population}>
+              <td>{populationLabel(pooledRow.population)}</td>
+              <TimeCell row={pooledRow} alpha={alpha} />
+              {times.map((time) => {
+                const row = byTime.find((r) => r.time === time && r.population === pooledRow.population);
+                return row ? <TimeCell key={time} row={row} alpha={alpha} /> : <td key={time} className="num">—</td>;
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// For populations flagged in the pooled analysis: do they already differ before treatment (day 0)?
+function baselineSentence(flagged: StatsRow[], byTime: TimeStatsRow[], alpha: number): string {
+  const times = new Set(byTime.map((row) => row.time));
+  if (flagged.length === 0 || times.size < 2 || !times.has(0)) return "";
+
+  const sentences = flagged.map((pooledRow) => {
+    const name = populationLabel(pooledRow.population);
+    const baseline = byTime.find((r) => r.time === 0 && r.population === pooledRow.population);
+    if (!baseline) return "";
+    return baseline.p_value < alpha
+      ? ` ${name} already differs at baseline (day 0, p = ${formatP(baseline.p_value)}), so it could be a pre-treatment predictor.`
+      : ` At baseline (day 0, before treatment) ${name} shows no difference (p = ${formatP(baseline.p_value)}), so it is not a pre-treatment predictor: the difference only appears in samples taken after treatment began.`;
+  });
+  return sentences.join("");
 }
 
 // Part 3: compare responders vs non-responders. Every filter change re-runs the statistics on the server.
@@ -125,6 +187,7 @@ function ResponseResults({ data }: { data: ResponseData }) {
             : `No population differs significantly between responders and non-responders after correcting for multiple testing.`}
           {nominal.length > 0 &&
             ` ${nominal.map((r) => `${populationLabel(r.population)} (p = ${formatP(r.p_value)}, adjusted p = ${formatP(r.p_adjusted)})`).join(", ")} ${nominal.length === 1 ? "is" : "are"} below ${alpha} before correction only: a lead worth following up rather than a confirmed difference.`}
+          {baselineSentence([...significant, ...nominal], data.by_time, alpha)}
         </p>
       </div>
 
@@ -168,6 +231,19 @@ function ResponseResults({ data }: { data: ResponseData }) {
         conclusion matches the table above, it does not depend on the repeated samples.
       </p>
       <StatsTable rows={data.subject_level} alpha={alpha} />
+
+      {new Set(data.by_time.map((row) => row.time)).size > 1 && (
+        <>
+          <h3>By time point: is there a difference before treatment?</h3>
+          <p className="note">
+            To predict who will respond, a difference has to be there at day 0, before the drug is
+            given. Differences that only appear at later days are more likely effects of the
+            treatment. Each time point is tested on its own, with p-values adjusted within that time
+            point.
+          </p>
+          <ByTimeTable pooled={data.sample_level} byTime={data.by_time} alpha={alpha} />
+        </>
+      )}
 
       <h3>Can these frequencies predict response?</h3>
       {model ? (

@@ -400,6 +400,15 @@ table.compact {
   white-space: nowrap;
 }
 
+.cell-detail {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+td .badge {
+  margin-top: 4px;
+}
+
 .badge-strong {
   background: #ffe4e4;
   color: #b4231f;
