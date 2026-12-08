@@ -15,7 +15,7 @@ jobs:
     name: Graded make targets (Codespaces container)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: setup, pipeline, test and dashboard inside the devcontainer
         uses: devcontainers/ci@v0.3
@@ -49,9 +49,9 @@ jobs:
       run:
         working-directory: dashboard
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
