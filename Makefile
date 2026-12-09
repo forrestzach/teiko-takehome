@@ -19,6 +19,7 @@ setup:
 pipeline:
 	$(PYTHON) load_data.py
 
+# Intentionally fails if 'make pipeline' has not been run, no database to serve yet
 dashboard:
 	@test -f cell_counts.db || { echo "cell_counts.db not found. Run 'make pipeline' first."; exit 1; }
 	@echo "Dashboard running at http://localhost:$(PORT)  (press Ctrl+C to stop)"
