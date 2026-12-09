@@ -94,6 +94,7 @@ h1 {
   margin: 0;
   max-width: 720px;
   color: #aeb4be;
+  text-wrap: balance;  /* split the text into lines of similar length */
 }
 
 .summary-cards {
