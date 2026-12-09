@@ -106,6 +106,7 @@ h1 {
 .summary-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;  /* let the card shrink to its grid column instead of growing past it */
   padding: 12px 16px;
   border-left: 3px solid var(--brand);
   background: rgba(255, 255, 255, 0.05);
@@ -113,14 +114,41 @@ h1 {
 }
 
 .summary-value {
-  font-size: 1.5rem;
+  /* Scale down on narrow screens so 1,053,620,131 fits its card; 1.5rem on wider ones. */
+  font-size: clamp(1.15rem, 5vw, 1.5rem);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;  /* last resort: wrap the number rather than spill out */
 }
 
 .summary-label {
   font-size: 0.8rem;
   color: #aeb4be;
+}
+
+/* Phones: less side padding and a smaller title, so the header cards get more room. */
+@media (max-width: 600px) {
+  .header-inner,
+  .content {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  h1 {
+    font-size: 1.6rem;
+  }
+
+  .summary-cards {
+    gap: 8px;
+  }
+
+  .summary-card {
+    padding: 10px 12px;
+  }
+
+  .panel {
+    padding: 18px 16px;
+  }
 }
 
 /* ---- Tabs -------------------------------------------------------------------- */
@@ -328,7 +356,7 @@ button:focus-visible {
 .table-wrap {
   border: 1px solid var(--border);
   border-radius: 10px;
-  overflow: hidden;
+  overflow-x: auto;  /* on narrow screens, scroll wide tables sideways instead of cutting them off */
 }
 
 .table-wrap.scroll {
@@ -373,9 +401,14 @@ tbody tr:hover td {
   font-variant-numeric: tabular-nums;
 }
 
+/* Keep numbers on one line: on narrow screens the table scrolls sideways instead. */
+td.num {
+  white-space: nowrap;
+}
+
 table.compact {
   width: auto;
-  min-width: 240px;
+  min-width: min(240px, 100%);  /* never wider than the screen */
   border: 1px solid var(--border);
   border-radius: 10px;
 }
@@ -503,7 +536,7 @@ td .badge {
 .stat-tile {
   display: flex;
   flex-direction: column;
-  min-width: 200px;
+  min-width: min(200px, 100%);
   padding: 16px 20px;
   border: 1px solid var(--border);
   border-top: 3px solid var(--brand);
@@ -523,6 +556,6 @@ td .badge {
 
 .model-verdict {
   flex: 1;
-  min-width: 240px;
+  min-width: min(240px, 100%);  /* never wider than the screen */
   margin: 0;
 }

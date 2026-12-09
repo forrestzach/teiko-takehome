@@ -18,7 +18,6 @@ setup:
 
 pipeline:
 	$(PYTHON) load_data.py
-	$(PYTHON) run_pipeline.py
 
 dashboard:
 	@test -f cell_counts.db || { echo "cell_counts.db not found. Run 'make pipeline' first."; exit 1; }
@@ -32,4 +31,4 @@ build-dashboard:
 	cd dashboard && npm ci && npm run build
 
 clean:
-	rm -rf cell_counts.db outputs
+	rm -f cell_counts.db

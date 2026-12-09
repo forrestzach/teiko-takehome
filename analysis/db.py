@@ -5,7 +5,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CSV_PATH = ROOT / "cell-count.csv"
 DB_PATH = ROOT / "cell_counts.db"
-OUTPUT_DIR = ROOT / "outputs"
 DASHBOARD_DIST_DIR = ROOT / "dashboard" / "dist"
 
 

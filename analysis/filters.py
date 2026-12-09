@@ -1,4 +1,4 @@
-"""Turn filter choices (from the dashboard or the pipeline) into a safe SQL WHERE clause.
+"""Turn filter choices (from the dashboard or the tests) into a safe SQL WHERE clause.
 
 Queries that use these filters join the tables with these short names:
     s   = samples

@@ -4,6 +4,9 @@ Usage:  python load_data.py
 
 Creates cell_counts.db in the repository root. The database is rebuilt from
 scratch on every run, so running the script twice gives the same result.
+
+Every table is STRICT: SQLite then refuses a value of the wrong type (such as
+the text "abc" in an INTEGER column) instead of storing it anyway.
 """
 import sqlite3
 from pathlib import Path
@@ -19,7 +22,7 @@ SCHEMA = """
 -- One row per project.
 CREATE TABLE projects (
     project_id  TEXT PRIMARY KEY
-);
+) STRICT;
 
 -- One row per patient. Everything here is fixed for a patient
 -- (it does not change between their samples).
@@ -31,7 +34,7 @@ CREATE TABLE subjects (
     sex         TEXT NOT NULL CHECK (sex IN ('M', 'F')),
     treatment   TEXT NOT NULL,
     response    TEXT CHECK (response IN ('yes', 'no'))  -- the only optional column: NULL for untreated subjects
-);
+) STRICT;
 
 -- One row per biological sample taken from a subject.
 CREATE TABLE samples (
@@ -39,14 +42,14 @@ CREATE TABLE samples (
     subject_id                 TEXT NOT NULL REFERENCES subjects (subject_id),
     sample_type                TEXT NOT NULL,
     time_from_treatment_start  INTEGER NOT NULL CHECK (time_from_treatment_start >= 0)
-);
+) STRICT;
 
 -- The immune cell populations that are measured. Adding a new population
 -- is one new row here; no other table changes.
 CREATE TABLE populations (
     population     TEXT PRIMARY KEY,
     display_order  INTEGER NOT NULL
-);
+) STRICT;
 
 -- One row per (sample, cell population).
 CREATE TABLE cell_counts (
@@ -54,7 +57,7 @@ CREATE TABLE cell_counts (
     population  TEXT NOT NULL REFERENCES populations (population),
     count       INTEGER NOT NULL CHECK (count >= 0),
     PRIMARY KEY (sample_id, population)
-);
+) STRICT;
 
 -- Indexes for the columns the analyses filter and join on.
 CREATE INDEX idx_subjects_project ON subjects (project_id);
@@ -77,14 +80,42 @@ SUBJECT_COLUMNS = ["subject", "project", "condition", "age", "sex", "treatment",
 SAMPLE_COLUMNS = ["sample", "subject", "sample_type", "time_from_treatment_start"]
 TABLES = ["projects", "subjects", "samples", "populations", "cell_counts"]
 
+# Columns that must hold whole numbers.
+INTEGER_COLUMNS = ["age", "time_from_treatment_start", *POPULATIONS]
+
 
 def to_rows(df: pd.DataFrame) -> list[list]:
     """Convert a DataFrame to plain Python rows, with missing values as None (SQL NULL)."""
     return df.astype(object).where(df.notna(), None).values.tolist()
 
 
+def check_integers(raw: pd.DataFrame) -> pd.DataFrame:
+    """Make sure every INTEGER_COLUMNS value is a whole number, and store it as one.
+
+    pandas reads a column containing "abc" or "12.5" as text or decimals. Stop
+    with an error that names the column and samples instead of loading it.
+    Blank cells are left for the database's NOT NULL rules to reject.
+    """
+    raw = raw.copy()
+    for column in INTEGER_COLUMNS:
+        numbers = pd.to_numeric(raw[column], errors="coerce")
+        not_a_number = raw[column].notna() & numbers.isna()  # e.g. "abc"
+        not_whole = numbers.notna() & (numbers % 1 != 0)  # e.g. 12.5
+        bad = not_a_number | not_whole
+        if bad.any():
+            examples = raw.loc[bad, ["sample", column]].head(5).values.tolist()
+            raise ValueError(
+                f"Column '{column}' must contain whole numbers. "
+                f"{int(bad.sum())} bad value(s), e.g. (sample, value): {examples}"
+            )
+        raw[column] = numbers.astype("Int64")  # whole numbers; blanks stay missing
+    return raw
+
+
 def build_tables(raw: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Split the wide CSV into one DataFrame per database table."""
+    raw = check_integers(raw)
+
     # Each subject must have the same metadata on every one of their rows.
     per_subject = raw.groupby("subject")[SUBJECT_COLUMNS[1:]].nunique(dropna=False)
     inconsistent = per_subject[(per_subject > 1).any(axis=1)]

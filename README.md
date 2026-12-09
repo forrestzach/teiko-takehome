@@ -28,9 +28,9 @@ and the dashboard opens in a new browser tab. If it doesn't, open it from the **
 | Target | What it does |
 |---|---|
 | `make setup` | `pip install -r requirements.txt`. Python only: the dashboard frontend is committed already built (`dashboard/dist/`), so Node isn't needed to run anything. |
-| `make pipeline` | `python load_data.py` (Part 1: builds `cell_counts.db`), then `python run_pipeline.py` (Parts 2–4: prints results and saves CSVs to `outputs/`). |
+| `make pipeline` | `python load_data.py` (Part 1: builds `cell_counts.db`). Parts 2–4 are calculated from this database by the dashboard server each time a page or filter is loaded. |
 | `make dashboard` | Starts the FastAPI server, which queries `cell_counts.db` live and serves the dashboard. It refuses to start if the pipeline hasn't been run. |
-| `make test` | Runs the test suite (53 tests, a few seconds). |
+| `make test` | Runs the test suite (61 tests, a few seconds). |
 
 **Running locally** needs Python 3.11+ and `make`. Without `make`, run the commands in the table
 above directly. The API also documents itself at http://localhost:8000/docs.
@@ -66,12 +66,15 @@ populations (population PK, display_order)
   - no missing values, except `response`, which is NULL by design for untreated subjects
   - sex limited to `M`/`F` and response to `yes`/`no`
   - non-negative counts, ages and time points
+  - the right type in every column: the tables are `STRICT`, so text such as `"abc"` in a count
+    column is refused. Ordinary SQLite tables would store it, and later sum it as 0.
 
   The tests confirm each rule actually rejects bad data.
 - **A failed load never destroys the existing database.** `load_data.py` builds the new database
-  in a temporary file and only swaps it into place once everything has loaded. If the CSV
-  contains bad data, the load fails with a clear error and the previous `cell_counts.db` is left
-  as it was.
+  in a temporary file and only swaps it into place once everything has loaded. Before inserting
+  anything, it also checks that counts, ages and time points are whole numbers, and names the
+  column and samples if they aren't. If the CSV contains bad data, the load fails with a clear
+  error and the previous `cell_counts.db` is left as it was.
 
 **How it scales.** With hundreds of projects and thousands of samples, the normalized design
 keeps the database small and consistent. Indexes on the filter columns keep cohort queries fast:
@@ -85,9 +88,9 @@ PostgreSQL if the data outgrows a single file.
 For each sample, the five population counts are summed into `total_count`. Each population's
 `percentage` is `100 × count / total_count`. The table has one row per sample and population:
 10,500 samples × 5 populations = **52,500 rows**, with columns
-`sample, total_count, population, count, percentage`. The full table is saved to
-`outputs/frequency_table.csv`. The dashboard pages through it in SQL, and you can filter it by
-sample, population, project, condition, treatment, sample type and time point.
+`sample, total_count, population, count, percentage`. The dashboard pages through the full
+table in SQL, and you can filter it by sample, population, project, condition, treatment,
+sample type and time point.
 
 ## Part 3: Responders vs non-responders
 
@@ -108,8 +111,7 @@ its filters can switch to any condition, treatment, sample type, time point or s
   every patient counts once.
 - **By time point.** To *predict* response, a difference must be present at day 0, before
   treatment. The same tests are therefore repeated separately for days 0, 7 and 14, with p-values
-  adjusted within each day. These results are saved to `outputs/response_stats_by_time.csv` and
-  shown in the dashboard.
+  adjusted within each day, and shown in the dashboard.
 - **Prediction model.** A scikit-learn logistic regression predicts response from the five
   frequencies. It is scored by 5-fold cross-validated ROC AUC (0.5 = chance, 1.0 = perfect). All
   of a patient's samples are kept in the same fold, so the model is always tested on patients it
@@ -166,6 +168,13 @@ Response and sex counts are distinct patients; project counts are samples. The q
 filters as SQL parameters (`analysis/subsets.py`), so the dashboard can re-run them for any
 condition, treatment, sample type or time point.
 
+**Extra question:** *Considering melanoma males of all sample and treatment types, what is the
+average number of B cells for responders at time=0?*
+
+**Answer: 10206.15** (485 samples). Run `python b_cell_question.py` after `make pipeline` to
+reproduce it. The script computes the average with SQL on `cell_counts.db`, and again with pandas
+directly on `cell-count.csv` as an independent check. Both give the same result.
+
 ## How the dashboard works
 
 ```
@@ -187,15 +196,16 @@ database read-only.
 
 ## Tests
 
-`make test` runs 53 tests. Each one builds its own temporary database from `cell-count.csv`, and
+`make test` runs 61 tests. Each one builds its own temporary database from `cell-count.csv`, and
 the expected answers are calculated independently from the CSV with pandas.
 
 | File | What it checks |
 |---|---|
-| `test_schema.py` | **Round-trip:** rebuilding the CSV from the database reproduces it exactly. Also checks row counts, that no records link to missing parents, that each constraint (including missing values) rejects bad data, that reloading gives the same database, that a failed reload keeps the existing database, and that conflicting subject data is refused. |
+| `test_schema.py` | **Round-trip:** rebuilding the CSV from the database reproduces it exactly. Also checks row counts, that no records link to missing parents, that each constraint (including missing values and wrong types such as text counts) rejects bad data, that reloading gives the same database, that a failed reload keeps the existing database, and that conflicting subject data is refused. |
 | `test_frequencies.py` | Exact column names; 52,500 rows; percentages sum to 100; totals and every percentage match pandas; filtering doesn't change the percentages. |
 | `test_statistics.py` | The right cohort; p-values (pooled and day 0) match scipy on CSV-derived data; every time point is covered; adjusted p-values are never smaller than raw ones; the per-patient check counts each patient once; the "no responders" case is handled. |
 | `test_subsets.py` | Part 4 counts match pandas, for the assignment's subset and another one. |
+| `test_b_cell_question.py` | The B cell answer is 10206.15 from 485 samples, and the database and CSV calculations agree. |
 | `test_api.py` | Every endpoint works; changing a filter changes the result, and the new result matches pandas; "All" means no filter; bad values and empty results are handled. |
 
 **CI** (`.github/workflows/ci.yml`) runs on every push. It builds the same container Codespaces
@@ -207,10 +217,10 @@ committed frontend build matches the source.
 
 ```
 load_data.py            Part 1: schema + CSV load (python load_data.py)
-run_pipeline.py         Parts 2-4 for the assignment's filters; prints results, saves CSVs
+b_cell_question.py      the extra B cell question (python b_cell_question.py)
 analysis/
   db.py                 paths and database connection
-  filters.py            dashboard/pipeline filters -> safe SQL WHERE clause
+  filters.py            dashboard filters -> safe SQL WHERE clause
   frequencies.py        Part 2 queries
   statistics.py         Part 3: cohort query, Mann-Whitney + BH, per-patient check, model
   subsets.py            Part 4 queries

@@ -94,6 +94,49 @@ def test_schema_rejects_negative_counts(conn):
         conn.execute("INSERT INTO cell_counts VALUES ('sample_new', 'b_cell', -1)")
 
 
+@pytest.mark.parametrize(
+    "bad_insert",
+    [
+        "INSERT INTO cell_counts VALUES ('sample_new', 'b_cell', 'abc')",
+        "INSERT INTO cell_counts VALUES ('sample_new', 'b_cell', 12.5)",
+        "INSERT INTO subjects VALUES ('sbj_new', 'prj1', 'melanoma', 'old', 'M', 'miraclib', 'yes')",
+    ],
+)
+def test_strict_tables_reject_wrong_types(conn, bad_insert):
+    # Without STRICT, SQLite would store 'abc' as text and later sum it as 0.
+    conn.execute("INSERT INTO samples VALUES ('sample_new', 'sbj000', 'PBMC', 0)")
+    with pytest.raises(sqlite3.IntegrityError, match="cannot store"):
+        conn.execute(bad_insert)
+
+
+@pytest.mark.parametrize(
+    "column, bad_value",
+    [
+        ("b_cell", "abc"),
+        ("cd4_t_cell", "12.5"),
+        ("age", "unknown"),
+        ("time_from_treatment_start", "day 7"),
+    ],
+)
+def test_loader_refuses_values_that_are_not_whole_numbers(tmp_path, raw, column, bad_value):
+    db = tmp_path / "keep.db"
+    good_counts = load_database(CSV_PATH, db)
+
+    broken = raw.copy()
+    broken[column] = broken[column].astype(object)
+    broken.loc[broken["subject"] == "sbj000", column] = bad_value
+    csv = tmp_path / "broken.csv"
+    broken.to_csv(csv, index=False)
+
+    with pytest.raises(ValueError, match=f"Column '{column}' must contain whole numbers"):
+        load_database(csv, db)
+
+    # The existing database is untouched.
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT COUNT(*) FROM cell_counts").fetchone()[0] == good_counts["cell_counts"]
+    conn.close()
+
+
 def test_loading_twice_gives_the_same_database(tmp_path):
     path = tmp_path / "twice.db"
     first = load_database(CSV_PATH, path)
